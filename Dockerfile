@@ -14,6 +14,9 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./
 
+# Release version (the tag, without v); the workflow passes it. Empty -> falls back to package.json.
+ARG VERSION=""
+ENV APP_VERSION=$VERSION
 ENV MCP_TRANSPORT=http
 ENV MCP_HTTP_PORT=8080
 ENV MCP_HTTP_HOST=0.0.0.0

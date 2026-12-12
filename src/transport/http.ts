@@ -8,9 +8,9 @@ import { registerCoreTools } from "../tools/core.js";
 import { registerPlaylistTools } from "../tools/playlists.js";
 import { registerSmartTools } from "../tools/smart.js";
 import type { Config } from "../config.js";
+import { SERVER_VERSION } from "../version.js";
 
 const SERVER_NAME = "subsonic-mcp";
-const SERVER_VERSION = "0.1.0";
 
 const MAX_BODY_SIZE = 4 * 1024 * 1024; // 4 MiB
 
