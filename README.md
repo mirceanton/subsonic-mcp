@@ -1,12 +1,10 @@
 # subsonic-mcp
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/N8M125D6O0)
+[![Release](https://img.shields.io/github/v/release/mirceanton/subsonic-mcp)](https://github.com/mirceanton/subsonic-mcp/releases/latest)
+[![Test](https://img.shields.io/github/actions/workflow/status/mirceanton/subsonic-mcp/test.yaml?branch=main&label=tests)](https://github.com/mirceanton/subsonic-mcp/actions/workflows/test.yaml)
+[![License](https://img.shields.io/github/license/mirceanton/subsonic-mcp)](LICENSE)
 
-An [MCP](https://modelcontextprotocol.io) server that exposes your music library on any **OpenSubsonic / Subsonic** server ([Navidrome](https://www.navidrome.org), Gonic, Airsonic, …) to LLM assistants, so you can manage your music with natural language:
-
-> "Visti i miei ultimi ascolti e le mie preferenze musicali, fammi una playlist di 10 brani."
-
-> "Ho fatto questa playlist di brani shoegaze, aggiungi altri brani dello stesso mood e genere per arrivare a 10 brani."
+An [MCP](https://modelcontextprotocol.io) server for music libraries on any **(Open)Subsonic-compatible server**, including [Navidrome](https://www.navidrome.org), Gonic and Airsonic. Connect an assistant over stdio, or use stateless multi-user HTTP with a per-request OpenSubsonic API key.
 
 It talks to the server through the **Subsonic API** (`/rest/*`), which means:
 
@@ -25,12 +23,26 @@ No music-specific ML models are bundled: the server fetches rich, compact data (
 - **Two transport modes**: stdio for desktop clients, stateless HTTP for multi-user deployments.
 - **Multiple auth modes**: plain password, `enc:` hex password, token (`t`+`s`), or an **OpenSubsonic API key** (`apiKeyAuthentication` extension; Navidrome's keys start with `nds_`).
 
-## Requirements
+## Install
 
-- Node.js ≥ 18
-- A running Subsonic server (Navidrome, Gonic, Airsonic, …)
+A running Subsonic-compatible server is required. HTTP mode also requires support for the OpenSubsonic `apiKeyAuthentication` extension.
 
-## Install & build
+### Container
+
+Run a released image (replace `<version>` with a version such as `0.1.0`):
+
+```bash
+docker run -p 8080:8080 \
+  -e MCP_TRANSPORT=http \
+  -e SUBSONIC_URL=http://your-subsonic-server:4533 \
+  'ghcr.io/mirceanton/subsonic-mcp:<version>'
+```
+
+The server URL must be reachable from inside the container. The image runs as non-root user `65532` and listens on port `8080`.
+
+### From source
+
+Requires Node.js ≥ 18.
 
 ```bash
 git clone https://github.com/mirceanton/subsonic-mcp
@@ -67,7 +79,7 @@ MCP_TRANSPORT=http node dist/index.js
 | `MCP_TRANSPORT` | Set to `http` to enable HTTP mode | (stdio) |
 | `MCP_HTTP_PORT` | Port to listen on | `8080` |
 | `MCP_HTTP_HOST` | Bind address | `0.0.0.0` |
-| `SUBSONIC_URL` (alias `NAVIDROME_URL`) | Subsonic server base URL (required in HTTP mode) | — |
+| `SUBSONIC_URL` | Subsonic server base URL (required in HTTP mode) | — |
 
 **HTTP endpoints:**
 
@@ -78,28 +90,22 @@ MCP_TRANSPORT=http node dist/index.js
 | `GET` / `DELETE` | `/mcp` | `405 Method Not Allowed` (stateless — POST only) |
 | any | anything else | `404 Not Found` |
 
-**Docker:**
-
-```bash
-docker run -p 8080:8080 -e SUBSONIC_URL=http://navidrome:4533 ghcr.io/mirceanton/subsonic-mcp:latest
-```
-
-The image runs in HTTP mode by default (`MCP_TRANSPORT=http`), non-root user `65532`, port `8080`.
-
 ## Configuration
 
 The server reads its configuration from environment variables:
 
 | Variable | Description | Required |
 | --- | --- | --- |
-| `SUBSONIC_URL` (alias `NAVIDROME_URL`) | Base URL, e.g. `http://localhost:4533` | yes |
-| `SUBSONIC_USER` (alias `NAVIDROME_USER`) | Username (not needed with apiKey) | with password/token |
-| `SUBSONIC_PASSWORD` (alias `NAVIDROME_PASSWORD`) | Password. May be prefixed with `enc:` for hex-encoded. | one of these |
+| `SUBSONIC_URL` | Base URL, e.g. `http://localhost:4533` | yes |
+| `SUBSONIC_USER` | Username (not needed with apiKey) | with password/token |
+| `SUBSONIC_PASSWORD` | Password. May be prefixed with `enc:` for hex-encoded. | one of these |
 | `SUBSONIC_TOKEN` + `SUBSONIC_SALT` | Token auth (`token = md5(password + salt)`) | one of these |
-| `SUBSONIC_API_KEY` (alias `NAVIDROME_API_KEY`) | OpenSubsonic API key (`nds_…`) — no username needed | one of these |
+| `SUBSONIC_API_KEY` | OpenSubsonic API key (`nds_…`) — no username needed | one of these |
 | `SUBSONIC_CLIENT` | Client name sent to the server (default `subsonic-mcp`) | no |
 | `SUBSONIC_VERSION` | API version (default `1.16.1`) | no |
 | `SUBSONIC_TIMEOUT` | HTTP timeout in ms (default `30000`) | no |
+
+The `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASSWORD`, `NAVIDROME_TOKEN`, `NAVIDROME_SALT` and `NAVIDROME_API_KEY` variables are supported as aliases for their `SUBSONIC_*` counterparts.
 
 Verify connectivity before wiring it up:
 
@@ -196,20 +202,6 @@ If you're migrating from `blakeem/navidrome-mcp` (the MCP server that uses Navid
 
 For agents that gate writes behind approval, the tools that modify the library or the account are: `create_playlist`, `update_playlist`, `reorder_playlist_track`, `delete_playlist`, `set_rating`, `star`, `unstar` and `scrobble`. Every other tool is read-only.
 
-## How the example prompts are solved
-
-**"Visti i miei ultimi ascolti e le mie preferenze musicali, fammi una playlist di 10 brani"**
-
-1. LLM calls `get_music_profile` → gets most-played albums, starred tracks, ratings, now playing, last queue.
-2. LLM calls `get_similar_songs` / `get_songs_by_genre` / `search` / `get_album` on the interesting seeds to assemble candidate tracks.
-3. LLM picks 10 and calls `create_playlist(name, songIds)`.
-
-**"Ho fatto questa playlist di brani shoegaze, aggiungi altri brani dello stesso mood e genere per arrivare a 10 brani"**
-
-1. LLM calls `get_playlist(id)` → sees the tracks (and their genres) already in it.
-2. LLM calls `recommend_similar_songs(seedIds=[…tracks in the playlist…])` and/or `get_songs_by_genre(genre="shoegaze")` for candidates.
-3. LLM calls `update_playlist(playlistId, songIdsToAdd=[…])` to reach 10.
-
 ## Wiring it up
 
 ### opencode (stdio)
@@ -276,7 +268,7 @@ Add the server to `opencode.json` (see `opencode.example.json`):
 
 ## Subsonic API compatibility
 
-The MCP server is a thin, dependency-light Subsonic client: every tool maps 1:1 to a `/rest/<endpoint>` call using only standard parameters. Because of this:
+The MCP server is a thin, dependency-light Subsonic client: its tools use standard `/rest/<endpoint>` calls, with some combining multiple calls. Because of this:
 
 - A Subsonic client can reproduce any tool's effect by calling the corresponding endpoint directly.
 - The server works against any Subsonic-compatible server, not only Navidrome.
