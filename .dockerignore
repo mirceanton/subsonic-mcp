@@ -1,0 +1,12 @@
+node_modules
+dist
+*.log
+.env
+.env.*
+.git
+.gitignore
+test
+README.md
+opencode.example.json
+Dockerfile
+.dockerignore
