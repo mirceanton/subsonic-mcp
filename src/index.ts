@@ -7,9 +7,9 @@ import { registerCoreTools } from "./tools/core.js";
 import { registerPlaylistTools } from "./tools/playlists.js";
 import { registerSmartTools } from "./tools/smart.js";
 import { startHttpServer } from "./transport/http.js";
+import { SERVER_VERSION } from "./version.js";
 
 const SERVER_NAME = "subsonic-mcp";
-const SERVER_VERSION = "0.1.0";
 
 export async function main(args: string[] = process.argv): Promise<void> {
   if (args.includes("--smoke")) {
