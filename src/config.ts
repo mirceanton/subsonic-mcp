@@ -23,9 +23,6 @@ function first(...values: (string | undefined)[]): string | undefined {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const transport = readEnv("MCP_TRANSPORT", env);
-  const isHttp = transport === "http";
-
   const baseUrl = first(env.SUBSONIC_URL, env.NAVIDROME_URL, env.SUB_MUSIC_URL);
   if (!baseUrl) {
     throw new Error(
