@@ -158,21 +158,86 @@ test("two concurrent requests with different keys reach mock with own keys", asy
   }
 });
 
-test("POST with bad API key returns error", async () => {
+test("a rejected API key comes back as a clean tool error, not a crash", async () => {
   const mock = await startMockServer();
   const http = await startHttpServer({ baseUrl: mock.baseUrl, port: 0, host: "127.0.0.1" });
-  const addr = http.address();
-  const serverUrl = `http://127.0.0.1:${addr.port}`;
+  const serverUrl = `http://127.0.0.1:${http.address().port}`;
   try {
-    // Use ping — the mock returns error 44 for nds_badkey
     const { status, body } = await post(serverUrl, "/mcp", {
-      jsonrpc: "2.0", id: 1, method: "tools/call",
-      params: { name: "ping", arguments: {} },
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ping", arguments: {} },
     }, "nds_badkey");
     assert.equal(status, 200);
-    // The response should contain an error (tool call failed because Subsonic returned error 44)
-    assert.ok(body, "expected a response body");
+    assert.equal(body.result.isError, true);
+    assert.match(body.result.content[0].text, /Invalid API key/);
+    assert.ok(!JSON.stringify(body).includes("nds_badkey"), "the key must not be echoed to the client");
   } finally {
+    http.close();
+    await mock.close();
+  }
+});
+
+test("many interleaved requests each act as their own key (no shared state)", async () => {
+  const mock = await startMockServer({
+    // The mock answers get_user with the key it saw, so a response can be matched to its request.
+    getUser: (params) => ({ "subsonic-response": { status: "ok", version: "1.16.1", user: { username: `user-of-${params.get("apiKey")}` } } }),
+  });
+  const http = await startHttpServer({ baseUrl: mock.baseUrl, port: 0, host: "127.0.0.1" });
+  const serverUrl = `http://127.0.0.1:${http.address().port}`;
+  try {
+    const keys = Array.from({ length: 40 }, (_, i) => `nds_user${i % 8}_${i}`);
+    const results = await Promise.all(keys.map((k, i) => post(serverUrl, "/mcp", {
+      jsonrpc: "2.0", id: i, method: "tools/call", params: { name: "get_user", arguments: {} },
+    }, k)));
+    results.forEach((r, i) => {
+      assert.equal(r.status, 200);
+      assert.equal(r.body.id, i);
+      assert.equal(JSON.parse(r.body.result.content[0].text).username, `user-of-${keys[i]}`, `request ${i} answered for another key`);
+    });
+  } finally {
+    http.close();
+    await mock.close();
+  }
+});
+
+test("malformed JSON is a 400 and an oversized body a 413", async () => {
+  const mock = await startMockServer();
+  const http = await startHttpServer({ baseUrl: mock.baseUrl, port: 0, host: "127.0.0.1" });
+  const serverUrl = `http://127.0.0.1:${http.address().port}`;
+  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer nds_x" };
+  try {
+    const bad = await fetch(`${serverUrl}/mcp`, { method: "POST", headers, body: "{nope" });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error.code, -32700);
+    const big = await fetch(`${serverUrl}/mcp`, { method: "POST", headers, body: "a".repeat(5 * 1024 * 1024) }).catch((e) => e);
+    // A reset connection is acceptable for a client that is still uploading; a response must be 413.
+    if (big instanceof Response) assert.equal(big.status, 413);
+    // The server is still healthy afterwards.
+    assert.equal((await get(serverUrl, "/health")).status, 200);
+  } finally {
+    http.close();
+    await mock.close();
+  }
+});
+
+test("the API key never reaches the logs or the upstream URL", async () => {
+  const mock = await startMockServer();
+  const http = await startHttpServer({ baseUrl: mock.baseUrl, port: 0, host: "127.0.0.1" });
+  const serverUrl = `http://127.0.0.1:${http.address().port}`;
+  const logged = [];
+  const original = { error: console.error, log: console.log, warn: console.warn };
+  for (const k of Object.keys(original)) console[k] = (...a) => logged.push(a.map(String).join(" "));
+  try {
+    const key = "nds_secretkeysecretkey01";
+    for (const name of ["ping", "get_user"]) {
+      await post(serverUrl, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }, key);
+    }
+    await post(serverUrl, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: {} } }, "nds_badkey");
+    await fetch(`${serverUrl}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: "{nope" });
+    assert.ok(logged.length > 0, "the server should log requests");
+    assert.ok(!logged.some((l) => l.includes(key) || l.includes("nds_badkey")), `a log line leaked a key: ${logged.join(" | ")}`);
+    assert.ok(mock.state.requests.every((r) => r.urlQuery === ""), "an upstream URL carried a query string");
+  } finally {
+    Object.assign(console, original);
     http.close();
     await mock.close();
   }

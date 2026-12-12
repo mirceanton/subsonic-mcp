@@ -28,7 +28,9 @@ function readBody(req: IncomingMessage, maxSize: number): Promise<string> {
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > maxSize) {
-        req.destroy(new Error("payload too large"));
+        // Stop buffering; the caller answers 413 and closes the connection.
+        req.pause();
+        reject(new Error("payload too large"));
         return;
       }
       chunks.push(chunk);
@@ -84,6 +86,16 @@ async function handleMcpPost(
   console.error(`[navidrome-mcp] POST /mcp key-prefix=${prefix}`);
 
   const body = await readBody(req, MAX_BODY_SIZE);
+  let parsed: unknown;
+  try {
+    parsed = body ? JSON.parse(body) : undefined;
+  } catch {
+    res.writeHead(400, { "Content-Type": "application/json" }).end(
+      JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })
+    );
+    console.error(`[navidrome-mcp] POST /mcp key-prefix=${prefix} → 400 (invalid JSON)`);
+    return;
+  }
 
   const config: Config = {
     baseUrl,
@@ -104,7 +116,7 @@ async function handleMcpPost(
 
   await server.connect(transport);
   try {
-    await transport.handleRequest(req, res, body ? JSON.parse(body) : undefined);
+    await transport.handleRequest(req, res, parsed);
   } finally {
     await transport.close();
     await server.close();
@@ -148,7 +160,8 @@ export function startHttpServer(config: { baseUrl: string; port: number; host: s
       reject(method, url, res, 404, "Not Found\n");
     } catch (err) {
       if (err instanceof Error && err.message === "payload too large") {
-        reject(method, url, res, 413, "Payload Too Large\n");
+        res.writeHead(413, { "Content-Type": "text/plain", Connection: "close" }).end("Payload Too Large\n", () => req.destroy());
+        console.error(`[navidrome-mcp] ${method} ${url} → 413`);
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
