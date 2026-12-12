@@ -9,7 +9,7 @@ import { registerPlaylistTools } from "../tools/playlists.js";
 import { registerSmartTools } from "../tools/smart.js";
 import type { Config } from "../config.js";
 
-const SERVER_NAME = "navidrome-mcp";
+const SERVER_NAME = "subsonic-mcp";
 const SERVER_VERSION = "0.1.0";
 
 const MAX_BODY_SIZE = 4 * 1024 * 1024; // 4 MiB
@@ -54,7 +54,7 @@ function getBearerToken(req: IncomingMessage): string | undefined {
 function reject(method: string, url: string, res: ServerResponse, code: number, message: string): void {
   res.writeHead(code, { "Content-Type": "text/plain" }).end(message);
   // Log only the method, URL and status — never the key.
-  console.error(`[navidrome-mcp] ${method} ${url} → ${code}`);
+  console.error(`[subsonic-mcp] ${method} ${url} → ${code}`);
 }
 
 function registerAllTools(server: McpServer, client: SubsonicClient): void {
@@ -78,12 +78,12 @@ async function handleMcpPost(
       "Content-Type": "text/plain",
       "WWW-Authenticate": "Bearer",
     }).end("Missing Authorization: Bearer <apiKey>\n");
-    console.error("[navidrome-mcp] POST /mcp → 401 (no bearer)");
+    console.error("[subsonic-mcp] POST /mcp → 401 (no bearer)");
     return;
   }
 
   const prefix = hashPrefix(token);
-  console.error(`[navidrome-mcp] POST /mcp key-prefix=${prefix}`);
+  console.error(`[subsonic-mcp] POST /mcp key-prefix=${prefix}`);
 
   const body = await readBody(req, MAX_BODY_SIZE);
   let parsed: unknown;
@@ -93,7 +93,7 @@ async function handleMcpPost(
     res.writeHead(400, { "Content-Type": "application/json" }).end(
       JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })
     );
-    console.error(`[navidrome-mcp] POST /mcp key-prefix=${prefix} → 400 (invalid JSON)`);
+    console.error(`[subsonic-mcp] POST /mcp key-prefix=${prefix} → 400 (invalid JSON)`);
     return;
   }
 
@@ -101,7 +101,7 @@ async function handleMcpPost(
     baseUrl,
     username: "",
     apiKey: token,
-    client: "navidrome-mcp",
+    client: "subsonic-mcp",
     version: "1.16.1",
     timeoutMs: 30000,
   };
@@ -122,7 +122,7 @@ async function handleMcpPost(
     await server.close();
   }
 
-  console.error(`[navidrome-mcp] POST /mcp key-prefix=${prefix} done`);
+  console.error(`[subsonic-mcp] POST /mcp key-prefix=${prefix} done`);
 }
 
 /**
@@ -153,7 +153,7 @@ export function startHttpServer(config: { baseUrl: string; port: number; host: s
           "Content-Type": "text/plain",
           Allow: "POST",
         }).end("Method Not Allowed — this is a stateless server; use POST only.\n");
-        console.error(`[navidrome-mcp] ${method} /mcp → 405`);
+        console.error(`[subsonic-mcp] ${method} /mcp → 405`);
         return;
       }
 
@@ -161,11 +161,11 @@ export function startHttpServer(config: { baseUrl: string; port: number; host: s
     } catch (err) {
       if (err instanceof Error && err.message === "payload too large") {
         res.writeHead(413, { "Content-Type": "text/plain", Connection: "close" }).end("Payload Too Large\n", () => req.destroy());
-        console.error(`[navidrome-mcp] ${method} ${url} → 413`);
+        console.error(`[subsonic-mcp] ${method} ${url} → 413`);
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
-      console.error(`[navidrome-mcp] ${method} ${url} error: ${message}`);
+      console.error(`[subsonic-mcp] ${method} ${url} error: ${message}`);
       if (!res.headersSent) {
         reject(method, url, res, 500, "Internal Server Error\n");
       }
@@ -174,8 +174,8 @@ export function startHttpServer(config: { baseUrl: string; port: number; host: s
 
   return new Promise((resolve) => {
     server.listen(config.port, config.host, () => {
-      console.error(`[navidrome-mcp] HTTP server listening on ${config.host}:${config.port}`);
-      console.error(`[navidrome-mcp] Navidrome URL: ${config.baseUrl}`);
+      console.error(`[subsonic-mcp] HTTP server listening on ${config.host}:${config.port}`);
+      console.error(`[subsonic-mcp] Subsonic URL: ${config.baseUrl}`);
       resolve(server);
     });
   });

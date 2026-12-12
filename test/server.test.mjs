@@ -18,7 +18,7 @@ async function connect(mock) {
       ...process.env,
     },
   });
-  const client = new Client({ name: "navidrome-mcp-test", version: "0.0.0" });
+  const client = new Client({ name: "subsonic-mcp-test", version: "0.0.0" });
   await client.connect(transport);
   return { client, transport };
 }

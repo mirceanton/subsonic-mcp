@@ -78,7 +78,7 @@ export class SubsonicClient {
 
     if (config.apiKey) {
       // OpenSubsonic apiKey mode: send ONLY apiKey, no u/t/s/p.
-      // Navidrome returns error 43 if mixed with password/token params.
+      // Servers answer error 43 if apiKey is mixed with password/token params (Navidrome does).
       base.apiKey = config.apiKey;
     } else {
       base.u = config.username;
@@ -114,7 +114,7 @@ export class SubsonicClient {
       }
     }
 
-    // apiKey mode sends a form-encoded POST (OpenSubsonic formPost, advertised by Navidrome) so the key never
+    // apiKey mode sends a form-encoded POST (OpenSubsonic formPost, advertised by Navidrome and others) so the key never
     // appears in a URL that a proxy or access log could record. Password/token modes keep the classic GET.
     const post = Boolean(this.config.apiKey);
     const url = post

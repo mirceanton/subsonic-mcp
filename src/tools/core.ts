@@ -19,7 +19,7 @@ export const ALBUM_LIST_TYPES = [
 export function registerCoreTools(server: McpServer, client: SubsonicClient): void {
   server.tool(
     "ping",
-    "Check that the Subsonic/Navidrome server is reachable and credentials work.",
+    "Check that the Subsonic server is reachable and credentials work.",
     {},
     async () => {
       const res = await client.ping();

@@ -11,7 +11,7 @@ async function makeClient(mock) {
     SUBSONIC_URL: mock.baseUrl,
     SUBSONIC_USER: "alice",
     SUBSONIC_PASSWORD: "secret",
-    SUBSONIC_CLIENT: "navidrome-mcp-test",
+    SUBSONIC_CLIENT: "subsonic-mcp-test",
   });
   return new SubsonicClient(config);
 }
@@ -35,7 +35,7 @@ test("request sends auth + required params", async () => {
     const a = mock.state.authChecks[0];
     assert.equal(a.u, "alice");
     assert.equal(a.v, "1.16.1");
-    assert.equal(a.c, "navidrome-mcp-test");
+    assert.equal(a.c, "subsonic-mcp-test");
     assert.equal(a.f, "json");
     assert.equal(a.p, "secret");
   } finally {
@@ -222,7 +222,7 @@ test("apiKey auth sends apiKey param only, no u/t/s/p", async () => {
     assert.equal(a.t, null);
     assert.equal(a.s, null);
     assert.equal(a.v, "1.16.1");
-    assert.equal(a.c, "navidrome-mcp");
+    assert.equal(a.c, "subsonic-mcp");
     assert.equal(a.f, "json");
     // The key travels in a form-encoded POST body, never in the URL.
     const r = mock.state.requests[0];
@@ -330,4 +330,15 @@ test("loadConfig with NAVIDROME_API_KEY works", () => {
   });
   assert.equal(cfg.apiKey, "nds_blah");
   assert.equal(cfg.baseUrl, "http://x");
+});
+test("loadConfig: SUBSONIC_* wins over the NAVIDROME_* aliases, and the default client name is subsonic-mcp", () => {
+  const cfg = loadConfig({
+    SUBSONIC_URL: "http://primary",
+    NAVIDROME_URL: "http://alias",
+    SUBSONIC_API_KEY: "nds_primary",
+    NAVIDROME_API_KEY: "nds_alias",
+  });
+  assert.equal(cfg.baseUrl, "http://primary");
+  assert.equal(cfg.apiKey, "nds_primary");
+  assert.equal(cfg.client, "subsonic-mcp");
 });

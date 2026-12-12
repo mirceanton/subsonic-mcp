@@ -54,7 +54,7 @@ test("GET /health returns 200 with status ok", async () => {
     const { status, body } = await fetch(`${serverUrl}/health`).then(r => r.json().then(b => ({ status: r.status, body: b })));
     assert.equal(status, 200);
     assert.equal(body.status, "ok");
-    assert.equal(body.server, "navidrome-mcp");
+    assert.equal(body.server, "subsonic-mcp");
   } finally {
     http.close();
     await mock.close();

@@ -39,7 +39,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       baseUrl: baseUrl.replace(/\/+$/, ""),
       username: "", // not used in apiKey mode
       apiKey,
-      client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "navidrome-mcp",
+      client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "subsonic-mcp",
       version: first(readEnv("SUBSONIC_VERSION", env), readEnv("SUB_MUSIC_VERSION", env)) ?? "1.16.1",
       timeoutMs,
     };
@@ -75,7 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     password,
     token,
     salt,
-    client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "navidrome-mcp",
+    client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "subsonic-mcp",
     version: first(readEnv("SUBSONIC_VERSION", env), readEnv("SUB_MUSIC_VERSION", env)) ?? "1.16.1",
     timeoutMs,
   };
