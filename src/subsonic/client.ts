@@ -25,6 +25,19 @@ export class SubsonicError extends Error {
     super(message);
     this.name = "SubsonicError";
   }
+
+  /** Human-readable label for known Subsonic error codes. */
+  static describe(code: number): string {
+    switch (code) {
+      case 43:
+        return "Multiple conflicting authentication mechanisms provided. " +
+          "Send only apiKey (OpenSubsonic) or only u+p / t+s, never both.";
+      case 44:
+        return "Invalid API key. The key may have been revoked or never existed.";
+      default:
+        return `Subsonic error code ${code}`;
+    }
+  }
 }
 
 export interface RequestOptions {
@@ -58,17 +71,23 @@ export class SubsonicClient {
     this.config = config;
 
     const base: Record<string, string> = {
-      u: config.username,
       v: config.version,
       c: config.client,
       f: "json",
     };
 
-    if (config.token && config.salt) {
-      base.t = config.token;
-      base.s = config.salt;
-    } else if (config.password) {
-      base.p = config.password;
+    if (config.apiKey) {
+      // OpenSubsonic apiKey mode: send ONLY apiKey, no u/t/s/p.
+      // Navidrome returns error 43 if mixed with password/token params.
+      base.apiKey = config.apiKey;
+    } else {
+      base.u = config.username;
+      if (config.token && config.salt) {
+        base.t = config.token;
+        base.s = config.salt;
+      } else if (config.password) {
+        base.p = config.password;
+      }
     }
     this.baseParams = base;
   }
@@ -127,10 +146,10 @@ export class SubsonicClient {
       throw new SubsonicError(`Malformed response from ${endpoint}`);
     }
     if (root.status !== "ok") {
-      throw new SubsonicError(
-        root.error?.message ?? `Subsonic error (code ${root.error?.code ?? "unknown"})`,
-        root.error?.code
-      );
+      const code = root.error?.code;
+      const raw = root.error?.message ?? `Subsonic error (code ${code ?? "unknown"})`;
+      const msg = code != null ? `${SubsonicError.describe(code)} (raw: ${raw})` : raw;
+      throw new SubsonicError(msg, code);
     }
     return root;
   }
@@ -286,6 +305,39 @@ export class SubsonicClient {
 
   async deletePlaylist(id: string): Promise<void> {
     await this.request("deletePlaylist", { id });
+  }
+
+  /**
+   * Reorder a playlist by replacing its song list entirely.
+   * Subsonic createPlaylist with a playlistId replaces the existing playlist's songs.
+   */
+  async reorderPlaylist(playlistId: string, songIds: string[]): Promise<PlaylistWithSongs> {
+    const res = await this.request<{ playlist: PlaylistWithSongs }>("createPlaylist", {
+      playlistId,
+      name: "_reorder", // required by Subsonic but ignored when playlistId is present
+      songId: songIds,
+    });
+    return res.playlist;
+  }
+
+  /**
+   * Find all playlists that contain a given song.
+   * Iterates getPlaylists + getPlaylist; capped at maxPlaylists to avoid runaway.
+   */
+  async getSongPlaylists(songId: string, maxPlaylists = 200): Promise<Playlist[]> {
+    const all = await this.getPlaylists();
+    const playlists: Playlist[] = [];
+    for (const pl of all.slice(0, maxPlaylists)) {
+      try {
+        const full = await this.getPlaylist(pl.id);
+        if ((full.entry ?? []).some((s) => s.id === songId)) {
+          playlists.push(pl);
+        }
+      } catch {
+        // Skip playlists the user can't read (e.g. private).
+      }
+    }
+    return playlists;
   }
 
   async setRating(id: string, rating: number): Promise<void> {

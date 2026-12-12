@@ -67,7 +67,24 @@ export async function startMockServer(handlers = {}) {
       t: params.get("t"),
       s: params.get("s"),
       p: params.get("p"),
+      apiKey: params.get("apiKey"),
     });
+
+    // Detect mixed auth: apiKey + u/p/t/s → error 43
+    const hasApiKey = params.has("apiKey");
+    const hasLegacy = params.has("u") || params.has("p") || params.has("t") || params.has("s");
+    if (hasApiKey && hasLegacy) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(fail("Multiple conflicting authentication mechanisms provided", 43)));
+      return;
+    }
+
+    // Simulate invalid API key → error 44
+    if (hasApiKey && params.get("apiKey") === "nds_badkey") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(fail("Invalid API key", 44)));
+      return;
+    }
 
     const custom = handlers[ep];
     if (custom) {
@@ -152,12 +169,24 @@ export async function startMockServer(handlers = {}) {
         body = state.playlist[params.get("id")] ? ok({ playlist: state.playlist[params.get("id")] }) : fail("Playlist not found", 70);
         break;
       case "createPlaylist": {
-        const pl = { id: `p${Object.keys(state.playlist).length + 1}`, name: params.get("name"), songCount: 0, duration: 0, entry: [] };
-        const ids = params.getAll("songId");
-        pl.entry = ids.map((id) => state.song[id]).filter(Boolean);
-        pl.songCount = pl.entry.length;
-        state.playlist[pl.id] = pl;
-        body = ok({ playlist: pl });
+        const existingId = params.get("playlistId");
+        if (existingId && state.playlist[existingId]) {
+          // Reorder: replace the existing playlist's songs
+          const pl = state.playlist[existingId];
+          const ids = params.getAll("songId");
+          pl.entry = ids.map((id) => state.song[id]).filter(Boolean);
+          pl.songCount = pl.entry.length;
+          pl.duration = pl.entry.reduce((acc, s) => acc + (s.duration ?? 0), 0);
+          body = ok({ playlist: pl });
+        } else {
+          const pl = { id: `p${Object.keys(state.playlist).length + 1}`, name: params.get("name"), songCount: 0, duration: 0, entry: [] };
+          const ids = params.getAll("songId");
+          pl.entry = ids.map((id) => state.song[id]).filter(Boolean);
+          pl.songCount = pl.entry.length;
+          pl.duration = pl.entry.reduce((acc, s) => acc + (s.duration ?? 0), 0);
+          state.playlist[pl.id] = pl;
+          body = ok({ playlist: pl });
+        }
         break;
       }
       case "updatePlaylist": {
