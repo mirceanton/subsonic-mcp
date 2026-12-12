@@ -42,6 +42,8 @@ test("server exposes expected tools over stdio", async () => {
       "get_playlist",
       "create_playlist",
       "update_playlist",
+      "reorder_playlist_track",
+      "get_song_playlists",
       "set_rating",
       "scrobble",
     ]) {
@@ -145,6 +147,45 @@ test("full playlist-extension flow: get_playlist -> recommend -> update", async 
     assert.equal(mock.state.playlist.p1.songCount, 4);
     assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s1", "s3", "s2", "s4"]);
 
+    await client.close();
+    await transport.close();
+  } finally {
+    await mock.close();
+  }
+});
+
+test("reorder_playlist_track reorders playlist tracks", async () => {
+  const mock = await startMockServer();
+  try {
+    const { client, transport } = await connect(mock);
+    const res = await client.callTool({
+      name: "reorder_playlist_track",
+      arguments: { playlistId: "p1", songIds: ["s3", "s1"] },
+    });
+    const data = JSON.parse(res.content[0].text);
+    assert.equal(data.songCount, 2);
+    assert.deepEqual(data.songs.map((s) => s.id), ["s3", "s1"]);
+    // Server-side state should be updated
+    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s3", "s1"]);
+    await client.close();
+    await transport.close();
+  } finally {
+    await mock.close();
+  }
+});
+
+test("get_song_playlists returns playlists containing a song", async () => {
+  const mock = await startMockServer();
+  try {
+    const { client, transport } = await connect(mock);
+    // s1 is in p1
+    const res = await client.callTool({
+      name: "get_song_playlists",
+      arguments: { songId: "s1" },
+    });
+    const data = JSON.parse(res.content[0].text);
+    assert.ok(Array.isArray(data), `expected array, got ${typeof data}`);
+    assert.ok(data.some((p) => p.id === "p1"), "p1 should contain s1");
     await client.close();
     await transport.close();
   } finally {
