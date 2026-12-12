@@ -87,6 +87,7 @@ MCP_TRANSPORT=http node dist/index.js
 | --- | --- | --- |
 | `GET` | `/health` | `200 {"status":"ok","server":"subsonic-mcp","version":"…"}` |
 | `POST` | `/mcp` | MCP Streamable HTTP (requires `Authorization: Bearer <apiKey>`) |
+| `GET` | `/whoami` | Authenticated probe: `Authorization: Bearer <key>` → `200 {"username":"…"}` (OpenSubsonic `tokenInfo`; on a server without it the key is checked with `ping` and the body is `{}`). `401` + `WWW-Authenticate: Bearer` when the key is missing or the server answers error 40/44; `502` when the Subsonic server fails or cannot be reached. Lets a client tell a bad key from a good one, which `ping` cannot (it answers HTTP 200 either way). |
 | `GET` / `DELETE` | `/mcp` | `405 Method Not Allowed` (stateless — POST only) |
 | any | anything else | `404 Not Found` |
 

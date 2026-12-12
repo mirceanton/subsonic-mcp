@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createHash } from "node:crypto";
-import { SubsonicClient } from "../subsonic/client.js";
+import { SubsonicClient, SubsonicError } from "../subsonic/client.js";
 import { registerAnnotationTools } from "../tools/annotation.js";
 import { registerCoreTools } from "../tools/core.js";
 import { registerPlaylistTools } from "../tools/playlists.js";
@@ -55,6 +55,47 @@ function reject(method: string, url: string, res: ServerResponse, code: number, 
   res.writeHead(code, { "Content-Type": "text/plain" }).end(message);
   // Log only the method, URL and status — never the key.
   console.error(`[subsonic-mcp] ${method} ${url} → ${code}`);
+}
+
+const WHOAMI_TIMEOUT_MS = 10_000;
+
+function json(res: ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(code, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(body));
+}
+
+/**
+ * GET /whoami: an authenticated probe for "is this API key valid, and whose is it". 200 {"username"} (no username
+ * when the server lacks tokenInfo and the answer comes from ping), 401 for a missing key or Subsonic error 40/44,
+ * 502 when the Subsonic server cannot be reached or answers anything else. The key is never logged.
+ */
+async function handleWhoami(req: IncomingMessage, res: ServerResponse, baseUrl: string): Promise<void> {
+  const token = getBearerToken(req);
+  if (!token) {
+    json(res, 401, { error: "missing_api_key" }, { "WWW-Authenticate": "Bearer" });
+    console.error("[subsonic-mcp] GET /whoami → 401 (no bearer)");
+    return;
+  }
+  const client = new SubsonicClient({ baseUrl, username: "", apiKey: token, client: "subsonic-mcp", version: "1.16.1", timeoutMs: WHOAMI_TIMEOUT_MS });
+  try {
+    let username: string | undefined;
+    try {
+      username = (await client.tokenInfo()).username;
+    } catch (err) {
+      if (!(err instanceof SubsonicError) || err.statusCode !== 404) throw err;
+      await client.ping(); // an older server without tokenInfo: validity only
+    }
+    json(res, 200, username ? { username } : {});
+    console.error(`[subsonic-mcp] GET /whoami key-prefix=${hashPrefix(token)} → 200`);
+  } catch (err) {
+    if (err instanceof SubsonicError && (err.code === 40 || err.code === 44)) {
+      json(res, 401, { error: "invalid_api_key" }, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+      console.error(`[subsonic-mcp] GET /whoami key-prefix=${hashPrefix(token)} → 401 (subsonic ${err.code})`);
+      return;
+    }
+    json(res, 502, { error: "upstream_error" });
+    // SubsonicError messages carry the endpoint name and server answer, never the request URL or key.
+    console.error(`[subsonic-mcp] GET /whoami key-prefix=${hashPrefix(token)} → 502 (${err instanceof SubsonicError ? err.message : "transport failure"})`);
+  }
 }
 
 function registerAllTools(server: McpServer, client: SubsonicClient): void {
@@ -128,7 +169,7 @@ async function handleMcpPost(
 /**
  * Start a stateless Streamable HTTP server.
  * Per POST: reads Bearer token, builds per-request client + McpServer.
- * GET /health → 200. GET/DELETE /mcp → 405.
+ * GET /health → 200. GET /whoami → the key's owner (see handleWhoami). GET/DELETE /mcp → 405.
  */
 export function startHttpServer(config: { baseUrl: string; port: number; host: string }): Promise<Server> {
   const server = createServer(async (req, res) => {
@@ -140,6 +181,15 @@ export function startHttpServer(config: { baseUrl: string; port: number; host: s
         res.writeHead(200, { "Content-Type": "application/json" }).end(
           JSON.stringify({ status: "ok", server: SERVER_NAME, version: SERVER_VERSION })
         );
+        return;
+      }
+
+      if (url === "/whoami") {
+        if (method === "GET") {
+          await handleWhoami(req, res, config.baseUrl);
+          return;
+        }
+        res.writeHead(405, { "Content-Type": "text/plain", Allow: "GET" }).end("Method Not Allowed\n");
         return;
       }
 
