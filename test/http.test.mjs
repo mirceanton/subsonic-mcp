@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { startMockServer } from "./mock-server.mjs";
+import { startMockServer, fail } from "./mock-server.mjs";
 
 const { startHttpServer } = await import("../dist/transport/http.js");
 
@@ -254,5 +254,102 @@ test("unknown path returns 404", async () => {
   } finally {
     http.close();
     await mock.close();
+  }
+});
+// ---- GET /whoami --------------------------------------------------------------------------------------------------
+
+async function whoami(serverUrl, bearer) {
+  const headers = bearer ? { authorization: `Bearer ${bearer}` } : {};
+  const res = await fetch(`${serverUrl}/whoami`, { headers });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null, wwwAuth: res.headers.get("www-authenticate") };
+}
+
+async function withServer(handlers, fn, { mockState } = {}) {
+  const mock = await startMockServer(handlers);
+  if (mockState) Object.assign(mock.state, mockState);
+  const http = await startHttpServer({ baseUrl: mock.baseUrl, port: 0, host: "127.0.0.1" });
+  try {
+    return await fn(`http://127.0.0.1:${http.address().port}`, mock);
+  } finally {
+    http.close();
+    await mock.close();
+  }
+}
+
+test("GET /whoami answers the key's username from tokenInfo, over a POST form", async () => {
+  await withServer({}, async (url, mock) => {
+    const r = await whoami(url, "nds_alice");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { username: "user-of-nds_alice" });
+    const call = mock.state.requests.find((q) => q.ep === "tokenInfo");
+    assert.equal(call.method, "POST");
+    assert.equal(call.urlQuery, "", "the key must not be in the URL");
+    assert.equal(call.params.apiKey, "nds_alice");
+    assert.equal(call.params.u, undefined);
+  });
+});
+
+test("GET /whoami is 401 without a key and for an invalid key (error 44) or unknown user (40)", async () => {
+  await withServer({}, async (url) => {
+    const none = await whoami(url);
+    assert.equal(none.status, 401);
+    assert.match(none.wwwAuth, /^Bearer/);
+    const bad = await whoami(url, "nds_badkey"); // the mock answers error 44
+    assert.equal(bad.status, 401);
+    assert.match(bad.wwwAuth, /^Bearer/);
+  });
+  await withServer({ tokenInfo: () => fail("Wrong username or password", 40) }, async (url) => {
+    assert.equal((await whoami(url, "nds_x")).status, 401);
+  });
+});
+
+test("GET /whoami is 502 when the Subsonic server fails or cannot be reached", async () => {
+  await withServer({ tokenInfo: () => { throw new Error("boom"); } }, async (url) => {
+    const r = await whoami(url, "nds_x");
+    assert.equal(r.status, 502);
+    assert.equal(r.body.error, "upstream_error");
+  });
+  await withServer({ tokenInfo: () => fail("Some other failure", 0) }, async (url) => {
+    assert.equal((await whoami(url, "nds_x")).status, 502);
+  });
+  const dead = await startMockServer();
+  const baseUrl = dead.baseUrl;
+  await dead.close(); // nothing listens there any more
+  const http = await startHttpServer({ baseUrl, port: 0, host: "127.0.0.1" });
+  try {
+    assert.equal((await whoami(`http://127.0.0.1:${http.address().port}`, "nds_x")).status, 502);
+  } finally {
+    http.close();
+  }
+});
+
+test("GET /whoami falls back to ping on a server without tokenInfo (no username)", async () => {
+  await withServer({}, async (url, mock) => {
+    const ok = await whoami(url, "nds_alice");
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, {});
+    assert.ok(mock.state.requests.some((q) => q.ep === "ping"));
+    assert.equal((await whoami(url, "nds_badkey")).status, 401, "ping's error 44 is still a 401");
+  }, { mockState: { noTokenInfo: true } });
+});
+
+test("GET /whoami only allows GET and never logs the key", async () => {
+  const logged = [];
+  const original = { error: console.error, log: console.log, warn: console.warn };
+  for (const k of Object.keys(original)) console[k] = (...a) => logged.push(a.map(String).join(" "));
+  try {
+    await withServer({}, async (url, mock) => {
+      const post = await fetch(`${url}/whoami`, { method: "POST", headers: { authorization: "Bearer nds_secretwhoami01" } });
+      assert.equal(post.status, 405);
+      assert.equal(post.headers.get("allow"), "GET");
+      await whoami(url, "nds_secretwhoami01");
+      await whoami(url, "nds_badkey");
+      assert.ok(mock.state.requests.every((q) => q.urlQuery === ""));
+    });
+    assert.ok(logged.length > 0);
+    assert.ok(!logged.some((l) => l.includes("nds_secretwhoami01") || l.includes("nds_badkey")), `a log line leaked a key: ${logged.join(" | ")}`);
+  } finally {
+    Object.assign(console, original);
   }
 });

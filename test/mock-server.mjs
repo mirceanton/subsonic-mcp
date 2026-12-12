@@ -105,10 +105,19 @@ export async function startMockServer(handlers = {}) {
       return;
     }
 
+    if (ep === "tokenInfo" && state.noTokenInfo) {
+      res.statusCode = 404;
+      res.end("404 page not found");
+      return;
+    }
+
     let body;
     switch (ep) {
       case "ping":
         body = ok({});
+        break;
+      case "tokenInfo":
+        body = ok({ tokenInfo: { username: `user-of-${params.get("apiKey")}` } });
         break;
       case "getUser":
         body = ok({ user: { username: params.get("u"), playlistRole: true, streamRole: true } });

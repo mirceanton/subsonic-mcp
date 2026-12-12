@@ -172,6 +172,15 @@ export class SubsonicClient {
     return this.request("ping");
   }
 
+  /**
+   * OpenSubsonic tokenInfo (the apiKeyAuthentication extension): the username the API key belongs to. Servers
+   * without the endpoint answer HTTP 404; the caller falls back to ping.
+   */
+  async tokenInfo(): Promise<{ username: string }> {
+    const res = await this.request<{ tokenInfo?: { username?: string } }>("tokenInfo");
+    return { username: res.tokenInfo?.username ?? "" };
+  }
+
   async getLicense(): Promise<Record<string, unknown>> {
     return this.request("getLicense");
   }
