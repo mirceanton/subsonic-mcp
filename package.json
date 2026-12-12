@@ -1,11 +1,11 @@
 {
-  "name": "navidrome-mcp",
+  "name": "subsonic-mcp",
   "version": "0.1.0",
-  "description": "MCP server that exposes Navidrome's Subsonic-compatible API to LLMs. Use it to build playlists from your listening history, extend existing playlists with similar tracks, and manage your music library with natural language.",
+  "description": "MCP server that exposes any OpenSubsonic/Subsonic server (Navidrome, Gonic, Airsonic, …) to LLMs, with per-request API-key auth for multi-user setups. Use it to build playlists from your listening history, extend existing playlists with similar tracks, and manage your music library with natural language.",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "navidrome-mcp": "./dist/index.js"
+    "subsonic-mcp": "./dist/index.js"
   },
   "main": "dist/index.js",
   "files": [

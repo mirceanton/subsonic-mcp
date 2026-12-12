@@ -4,9 +4,15 @@ export interface Config {
   password?: string;
   token?: string;
   salt?: string;
+  /** OpenSubsonic API key (nds_…). When set, uses apiKey auth with no u/t/s/p. */
+  apiKey?: string;
   client: string;
   version: string;
   timeoutMs: number;
+}
+
+function readEnv(name: string, env: NodeJS.ProcessEnv): string | undefined {
+  return env[name]?.trim() || undefined;
 }
 
 function first(...values: (string | undefined)[]): string | undefined {
@@ -23,6 +29,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       "Missing server URL. Set SUBSONIC_URL (or NAVIDROME_URL). Example: SUBSONIC_URL=http://localhost:4533"
     );
   }
+
+  // apiKey mode: OpenSubsonic API key (nds_…), no username required.
+  const apiKey = first(readEnv("SUBSONIC_API_KEY", env), readEnv("NAVIDROME_API_KEY", env));
+  if (apiKey) {
+    const rawTimeout = Number(readEnv("SUBSONIC_TIMEOUT", env) ?? 30000);
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 30000;
+    return {
+      baseUrl: baseUrl.replace(/\/+$/, ""),
+      username: "", // not used in apiKey mode
+      apiKey,
+      client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "subsonic-mcp",
+      version: first(readEnv("SUBSONIC_VERSION", env), readEnv("SUB_MUSIC_VERSION", env)) ?? "1.16.1",
+      timeoutMs,
+    };
+  }
+
   const username = first(env.SUBSONIC_USER, env.NAVIDROME_USER, env.SUB_MUSIC_USER);
   if (!username) {
     throw new Error("Missing username. Set SUBSONIC_USER (or NAVIDROME_USER).");
@@ -44,7 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error("SUBSONIC_SALT set but SUBSONIC_TOKEN is missing.");
   }
 
-  const rawTimeout = Number(first(env.SUBSONIC_TIMEOUT, env.SUB_MUSIC_TIMEOUT) ?? 30000);
+  const rawTimeout = Number(readEnv("SUBSONIC_TIMEOUT", env) ?? 30000);
   const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 30000;
 
   return {
@@ -53,8 +75,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     password,
     token,
     salt,
-    client: first(env.SUBSONIC_CLIENT, env.SUB_MUSIC_CLIENT) ?? "navidrome-mcp",
-    version: first(env.SUBSONIC_VERSION, env.SUB_MUSIC_VERSION) ?? "1.16.1",
+    client: first(readEnv("SUBSONIC_CLIENT", env), readEnv("SUB_MUSIC_CLIENT", env)) ?? "subsonic-mcp",
+    version: first(readEnv("SUBSONIC_VERSION", env), readEnv("SUB_MUSIC_VERSION", env)) ?? "1.16.1",
     timeoutMs,
   };
 }

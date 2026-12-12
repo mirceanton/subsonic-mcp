@@ -1,5 +1,5 @@
 // Subsonic API response types (subset relevant to this MCP server).
-// Mirrors the JSON produced by Navidrome's Subsonic-compatible endpoints.
+// Mirrors the JSON produced by the Subsonic API (as served by Navidrome, Gonic, Airsonic, …).
 
 export interface SubsonicResponse<T> {
   "subsonic-response": {

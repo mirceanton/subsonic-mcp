@@ -25,6 +25,19 @@ export class SubsonicError extends Error {
     super(message);
     this.name = "SubsonicError";
   }
+
+  /** Human-readable label for known Subsonic error codes. */
+  static describe(code: number): string {
+    switch (code) {
+      case 43:
+        return "Multiple conflicting authentication mechanisms provided. " +
+          "Send only apiKey (OpenSubsonic) or only u+p / t+s, never both.";
+      case 44:
+        return "Invalid API key. The key may have been revoked or never existed.";
+      default:
+        return `Subsonic error code ${code}`;
+    }
+  }
 }
 
 export interface RequestOptions {
@@ -58,17 +71,23 @@ export class SubsonicClient {
     this.config = config;
 
     const base: Record<string, string> = {
-      u: config.username,
       v: config.version,
       c: config.client,
       f: "json",
     };
 
-    if (config.token && config.salt) {
-      base.t = config.token;
-      base.s = config.salt;
-    } else if (config.password) {
-      base.p = config.password;
+    if (config.apiKey) {
+      // OpenSubsonic apiKey mode: send ONLY apiKey, no u/t/s/p.
+      // Servers answer error 43 if apiKey is mixed with password/token params (Navidrome does).
+      base.apiKey = config.apiKey;
+    } else {
+      base.u = config.username;
+      if (config.token && config.salt) {
+        base.t = config.token;
+        base.s = config.salt;
+      } else if (config.password) {
+        base.p = config.password;
+      }
     }
     this.baseParams = base;
   }
@@ -95,16 +114,28 @@ export class SubsonicClient {
       }
     }
 
-    const url = `${this.config.baseUrl}/rest/${endpoint}?${query.toString()}`;
+    // apiKey mode sends a form-encoded POST (OpenSubsonic formPost, advertised by Navidrome and others) so the key never
+    // appears in a URL that a proxy or access log could record. Password/token modes keep the classic GET.
+    const post = Boolean(this.config.apiKey);
+    const url = post
+      ? `${this.config.baseUrl}/rest/${endpoint}`
+      : `${this.config.baseUrl}/rest/${endpoint}?${query.toString()}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
+      res = await fetch(
+        url,
+        post
+          ? {
+              method: "POST",
+              headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+              body: query.toString(),
+              signal: controller.signal,
+            }
+          : { headers: { Accept: "application/json" }, signal: controller.signal }
+      );
     } catch (err) {
       throw new SubsonicError(
         `Request to ${endpoint} failed: ${err instanceof Error ? err.message : String(err)}`
@@ -127,10 +158,10 @@ export class SubsonicClient {
       throw new SubsonicError(`Malformed response from ${endpoint}`);
     }
     if (root.status !== "ok") {
-      throw new SubsonicError(
-        root.error?.message ?? `Subsonic error (code ${root.error?.code ?? "unknown"})`,
-        root.error?.code
-      );
+      const code = root.error?.code;
+      const raw = root.error?.message ?? `Subsonic error (code ${code ?? "unknown"})`;
+      const msg = code != null ? `${SubsonicError.describe(code)} (raw: ${raw})` : raw;
+      throw new SubsonicError(msg, code);
     }
     return root;
   }
@@ -286,6 +317,55 @@ export class SubsonicClient {
 
   async deletePlaylist(id: string): Promise<void> {
     await this.request("deletePlaylist", { id });
+  }
+
+  /**
+   * Reorder a playlist by replacing its song list entirely.
+   * Subsonic createPlaylist with a playlistId replaces the existing playlist's songs.
+   */
+  async reorderPlaylist(playlistId: string, songIds: string[]): Promise<PlaylistWithSongs> {
+    // createPlaylist with a playlistId replaces the track list, so an empty or partial list would delete tracks.
+    // Only accept a permutation of what the playlist holds now.
+    const current = await this.getPlaylist(playlistId);
+    const have = new Map<string, number>();
+    for (const e of current.entry ?? []) have.set(e.id, (have.get(e.id) ?? 0) + 1);
+    const want = new Map<string, number>();
+    for (const id of songIds) want.set(id, (want.get(id) ?? 0) + 1);
+    const missing = [...have].filter(([id, n]) => (want.get(id) ?? 0) < n).map(([id]) => id);
+    const extra = [...want].filter(([id, n]) => (have.get(id) ?? 0) < n).map(([id]) => id);
+    if (missing.length > 0 || extra.length > 0) {
+      throw new SubsonicError(
+        `reorder_playlist_track needs exactly the playlist's current tracks in the new order ` +
+          `(missing: ${missing.join(", ") || "none"}; not in the playlist: ${extra.join(", ") || "none"}). ` +
+          `Use update_playlist to add or remove tracks.`
+      );
+    }
+    const res = await this.request<{ playlist: PlaylistWithSongs }>("createPlaylist", {
+      playlistId,
+      name: current.name, // Navidrome ignores it when playlistId is set; the current name keeps other servers safe
+      songId: songIds,
+    });
+    return res.playlist;
+  }
+
+  /**
+   * Find all playlists that contain a given song.
+   * Iterates getPlaylists + getPlaylist; capped at maxPlaylists to avoid runaway.
+   */
+  async getSongPlaylists(songId: string, maxPlaylists = 200): Promise<Playlist[]> {
+    const all = await this.getPlaylists();
+    const playlists: Playlist[] = [];
+    for (const pl of all.slice(0, maxPlaylists)) {
+      try {
+        const full = await this.getPlaylist(pl.id);
+        if ((full.entry ?? []).some((s) => s.id === songId)) {
+          playlists.push(pl);
+        }
+      } catch {
+        // Skip playlists the user can't read (e.g. private).
+      }
+    }
+    return playlists;
   }
 
   async setRating(id: string, rating: number): Promise<void> {

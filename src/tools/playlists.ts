@@ -96,4 +96,47 @@ export function registerPlaylistTools(server: McpServer, client: SubsonicClient)
       return toolResult({ ok: true, deleted: id });
     }
   );
+
+  server.tool(
+    "reorder_playlist_track",
+    "Reorder the tracks in a playlist by providing the full ordered list of song IDs. " +
+      "Replaces the playlist's song list entirely, so you must include every track you want to keep in the desired order. " +
+      "First read the current track list with get_playlist, reorder the song IDs, then call this tool.",
+    {
+      playlistId: z.string().describe("Playlist ID to reorder."),
+      songIds: z.array(z.string()).describe("Ordered list of song IDs — must include ALL tracks you want to keep."),
+    },
+    async ({ playlistId, songIds }) => {
+      const pls = await client.reorderPlaylist(playlistId, songIds);
+      return toolResult({
+        id: pls.id,
+        name: pls.name,
+        songCount: pls.songCount,
+        songs: (pls.entry ?? []).map((s) => client.normalizeSong(s)),
+      });
+    }
+  );
+
+  server.tool(
+    "get_song_playlists",
+    "Find all playlists that contain a given song. Iterates through all playlists and checks their contents. " +
+      "Capped at 200 playlists to avoid runaway. Private/unreadable playlists are silently skipped.",
+    {
+      songId: z.string().describe("Song ID to look up."),
+      maxPlaylists: z.number().int().min(1).max(500).optional().describe("Max playlists to scan (default 200)."),
+    },
+    async ({ songId, maxPlaylists }) => {
+      const playlists = await client.getSongPlaylists(songId, maxPlaylists ?? 200);
+      return toolResult(
+        playlists.map((p) => ({
+          id: p.id,
+          name: p.name,
+          songCount: p.songCount,
+          duration: p.duration,
+          owner: p.owner,
+          comment: p.comment,
+        }))
+      );
+    }
+  );
 }

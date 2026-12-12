@@ -11,7 +11,7 @@ async function makeClient(mock) {
     SUBSONIC_URL: mock.baseUrl,
     SUBSONIC_USER: "alice",
     SUBSONIC_PASSWORD: "secret",
-    SUBSONIC_CLIENT: "navidrome-mcp-test",
+    SUBSONIC_CLIENT: "subsonic-mcp-test",
   });
   return new SubsonicClient(config);
 }
@@ -35,7 +35,7 @@ test("request sends auth + required params", async () => {
     const a = mock.state.authChecks[0];
     assert.equal(a.u, "alice");
     assert.equal(a.v, "1.16.1");
-    assert.equal(a.c, "navidrome-mcp-test");
+    assert.equal(a.c, "subsonic-mcp-test");
     assert.equal(a.f, "json");
     assert.equal(a.p, "secret");
   } finally {
@@ -202,4 +202,143 @@ test("loadConfig requires url, user and credentials", () => {
 test("makeToken produces md5(password+salt)", () => {
   const { token, salt } = SubsonicClient.makeToken("secret", "fixed");
   assert.equal(token, createHash("md5").update("secretfixed").digest("hex"));
+});
+
+// --- API key auth mode ---
+
+test("apiKey auth sends apiKey param only, no u/t/s/p", async () => {
+  const mock = await startMockServer();
+  try {
+    const config = loadConfig({
+      SUBSONIC_URL: mock.baseUrl,
+      SUBSONIC_API_KEY: "nds_testkey123",
+    });
+    const client = new SubsonicClient(config);
+    await client.ping();
+    const a = mock.state.authChecks[0];
+    assert.equal(a.apiKey, "nds_testkey123");
+    assert.equal(a.u, null);
+    assert.equal(a.p, null);
+    assert.equal(a.t, null);
+    assert.equal(a.s, null);
+    assert.equal(a.v, "1.16.1");
+    assert.equal(a.c, "subsonic-mcp");
+    assert.equal(a.f, "json");
+    // The key travels in a form-encoded POST body, never in the URL.
+    const r = mock.state.requests[0];
+    assert.equal(r.method, "POST");
+    assert.equal(r.urlQuery, "");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("error 43 (mixed auth) surfaces as SubsonicError", async () => {
+  const mock = await startMockServer();
+  try {
+    // The client with apiKey won't send mixed auth; verify the error code mapping.
+    const desc = SubsonicError.describe(43);
+    assert.match(desc, /Multiple conflicting/);
+    // Also verify the error constructor preserves the code
+    const err = new SubsonicError("raw message", 43);
+    assert.equal(err.code, 43);
+    assert.equal(err.message, "raw message");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("error 44 (invalid key) surfaces as SubsonicError", async () => {
+  const mock = await startMockServer();
+  try {
+    const config = loadConfig({
+      SUBSONIC_URL: mock.baseUrl,
+      SUBSONIC_API_KEY: "nds_badkey",
+    });
+    const client = new SubsonicClient(config);
+    await assert.rejects(
+      () => client.ping(),
+      (err) => err instanceof SubsonicError && err.code === 44 && /Invalid API key/.test(err.message)
+    );
+  } finally {
+    await mock.close();
+  }
+});
+
+// --- Reorder playlist ---
+
+test("reorderPlaylist writes the new order and keeps the name", async () => {
+  const mock = await startMockServer();
+  try {
+    const client = await makeClient(mock);
+    const pl = await client.reorderPlaylist("p1", ["s3", "s1"]); // p1 holds s1, s3
+    assert.equal(pl.id, "p1");
+    assert.deepEqual((pl.entry ?? []).map((s) => s.id), ["s3", "s1"]);
+    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s3", "s1"]);
+    const write = mock.state.requests.find((r) => r.ep === "createPlaylist");
+    assert.equal(write.params.playlistId, "p1");
+    assert.equal(write.params.name, "Shoegaze vibes", "the playlist must not be renamed");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("reorderPlaylist refuses an empty, partial or extended list instead of replacing the tracks", async () => {
+  const mock = await startMockServer();
+  try {
+    const client = await makeClient(mock);
+    for (const ids of [[], ["s3"], ["s1", "s3", "s4"], ["s1", "s1", "s3"]]) {
+      await assert.rejects(() => client.reorderPlaylist("p1", ids), /exactly the playlist's current tracks/, JSON.stringify(ids));
+    }
+    assert.ok(!mock.state.requests.some((r) => r.ep === "createPlaylist"), "nothing may be written");
+    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s1", "s3"]);
+  } finally {
+    await mock.close();
+  }
+});
+
+// --- getSongPlaylists ---
+
+test("getSongPlaylists returns playlists containing a song", async () => {
+  const mock = await startMockServer();
+  try {
+    const client = await makeClient(mock);
+    // s1 is in p1; s4 is not in any playlist
+    const hasS1 = await client.getSongPlaylists("s1");
+    assert.ok(hasS1.some((p) => p.id === "p1"));
+    const hasS4 = await client.getSongPlaylists("s4");
+    assert.equal(hasS4.length, 0);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("loadConfig with apiKey doesn't require username or password", () => {
+  const cfg = loadConfig({
+    SUBSONIC_URL: "http://x",
+    SUBSONIC_API_KEY: "nds_test123",
+  });
+  assert.equal(cfg.apiKey, "nds_test123");
+  assert.equal(cfg.username, "");
+  assert.equal(cfg.password, undefined);
+});
+
+test("loadConfig with NAVIDROME_API_KEY works", () => {
+  const cfg = loadConfig({
+    NAVIDROME_URL: "http://x",
+    NAVIDROME_API_KEY: "nds_blah",
+  });
+  assert.equal(cfg.apiKey, "nds_blah");
+  assert.equal(cfg.baseUrl, "http://x");
+});
+test("loadConfig: SUBSONIC_* wins over the NAVIDROME_* aliases, and the default client name is subsonic-mcp", () => {
+  const cfg = loadConfig({
+    SUBSONIC_URL: "http://primary",
+    NAVIDROME_URL: "http://alias",
+    SUBSONIC_API_KEY: "nds_primary",
+    NAVIDROME_API_KEY: "nds_alias",
+  });
+  assert.equal(cfg.baseUrl, "http://primary");
+  assert.equal(cfg.apiKey, "nds_primary");
+  assert.equal(cfg.client, "subsonic-mcp");
 });
