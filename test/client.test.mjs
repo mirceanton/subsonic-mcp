@@ -224,6 +224,10 @@ test("apiKey auth sends apiKey param only, no u/t/s/p", async () => {
     assert.equal(a.v, "1.16.1");
     assert.equal(a.c, "navidrome-mcp");
     assert.equal(a.f, "json");
+    // The key travels in a form-encoded POST body, never in the URL.
+    const r = mock.state.requests[0];
+    assert.equal(r.method, "POST");
+    assert.equal(r.urlQuery, "");
   } finally {
     await mock.close();
   }
@@ -263,17 +267,31 @@ test("error 44 (invalid key) surfaces as SubsonicError", async () => {
 
 // --- Reorder playlist ---
 
-test("reorderPlaylist replaces playlist songs", async () => {
+test("reorderPlaylist writes the new order and keeps the name", async () => {
   const mock = await startMockServer();
   try {
     const client = await makeClient(mock);
-    const pl = await client.reorderPlaylist("p1", ["s2", "s4", "s1"]);
+    const pl = await client.reorderPlaylist("p1", ["s3", "s1"]); // p1 holds s1, s3
     assert.equal(pl.id, "p1");
-    assert.equal(pl.songCount, 3);
-    const ids = (pl.entry ?? []).map((s) => s.id);
-    assert.deepEqual(ids, ["s2", "s4", "s1"]);
-    // Verify server-side state
-    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s2", "s4", "s1"]);
+    assert.deepEqual((pl.entry ?? []).map((s) => s.id), ["s3", "s1"]);
+    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s3", "s1"]);
+    const write = mock.state.requests.find((r) => r.ep === "createPlaylist");
+    assert.equal(write.params.playlistId, "p1");
+    assert.equal(write.params.name, "Shoegaze vibes", "the playlist must not be renamed");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("reorderPlaylist refuses an empty, partial or extended list instead of replacing the tracks", async () => {
+  const mock = await startMockServer();
+  try {
+    const client = await makeClient(mock);
+    for (const ids of [[], ["s3"], ["s1", "s3", "s4"], ["s1", "s1", "s3"]]) {
+      await assert.rejects(() => client.reorderPlaylist("p1", ids), /exactly the playlist's current tracks/, JSON.stringify(ids));
+    }
+    assert.ok(!mock.state.requests.some((r) => r.ep === "createPlaylist"), "nothing may be written");
+    assert.deepEqual(mock.state.playlist.p1.entry.map((s) => s.id), ["s1", "s3"]);
   } finally {
     await mock.close();
   }

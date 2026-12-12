@@ -114,16 +114,28 @@ export class SubsonicClient {
       }
     }
 
-    const url = `${this.config.baseUrl}/rest/${endpoint}?${query.toString()}`;
+    // apiKey mode sends a form-encoded POST (OpenSubsonic formPost, advertised by Navidrome) so the key never
+    // appears in a URL that a proxy or access log could record. Password/token modes keep the classic GET.
+    const post = Boolean(this.config.apiKey);
+    const url = post
+      ? `${this.config.baseUrl}/rest/${endpoint}`
+      : `${this.config.baseUrl}/rest/${endpoint}?${query.toString()}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
+      res = await fetch(
+        url,
+        post
+          ? {
+              method: "POST",
+              headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+              body: query.toString(),
+              signal: controller.signal,
+            }
+          : { headers: { Accept: "application/json" }, signal: controller.signal }
+      );
     } catch (err) {
       throw new SubsonicError(
         `Request to ${endpoint} failed: ${err instanceof Error ? err.message : String(err)}`
@@ -312,9 +324,25 @@ export class SubsonicClient {
    * Subsonic createPlaylist with a playlistId replaces the existing playlist's songs.
    */
   async reorderPlaylist(playlistId: string, songIds: string[]): Promise<PlaylistWithSongs> {
+    // createPlaylist with a playlistId replaces the track list, so an empty or partial list would delete tracks.
+    // Only accept a permutation of what the playlist holds now.
+    const current = await this.getPlaylist(playlistId);
+    const have = new Map<string, number>();
+    for (const e of current.entry ?? []) have.set(e.id, (have.get(e.id) ?? 0) + 1);
+    const want = new Map<string, number>();
+    for (const id of songIds) want.set(id, (want.get(id) ?? 0) + 1);
+    const missing = [...have].filter(([id, n]) => (want.get(id) ?? 0) < n).map(([id]) => id);
+    const extra = [...want].filter(([id, n]) => (have.get(id) ?? 0) < n).map(([id]) => id);
+    if (missing.length > 0 || extra.length > 0) {
+      throw new SubsonicError(
+        `reorder_playlist_track needs exactly the playlist's current tracks in the new order ` +
+          `(missing: ${missing.join(", ") || "none"}; not in the playlist: ${extra.join(", ") || "none"}). ` +
+          `Use update_playlist to add or remove tracks.`
+      );
+    }
     const res = await this.request<{ playlist: PlaylistWithSongs }>("createPlaylist", {
       playlistId,
-      name: "_reorder", // required by Subsonic but ignored when playlistId is present
+      name: current.name, // Navidrome ignores it when playlistId is set; the current name keeps other servers safe
       songId: songIds,
     });
     return res.playlist;

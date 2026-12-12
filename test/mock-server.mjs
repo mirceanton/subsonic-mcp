@@ -52,13 +52,20 @@ export async function startMockServer(handlers = {}) {
     requests: [],
   };
 
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    const rawQuery = url.search; // before the form body is merged into searchParams
     const params = url.searchParams;
+    // OpenSubsonic formPost: parameters may come in a form-encoded POST body (apiKey mode does this).
+    if (req.method === "POST") {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString())) params.append(k, v);
+    }
     const ep = url.pathname.replace(/^\/rest\//, "").replace(/\.view$/, "");
 
     // Record auth + request for assertions
-    state.requests.push({ ep, params: Object.fromEntries(params) });
+    state.requests.push({ ep, method: req.method, urlQuery: rawQuery, params: Object.fromEntries(params) });
     state.authChecks.push({
       u: params.get("u"),
       v: params.get("v"),
